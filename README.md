@@ -20,3 +20,6 @@ Also supports stdin. Image will be written to stdout.
 
 Credits to [github.com/pzinovkin/emf](github.com/pzinovkin/emf) for the awesome work of this emf package.
 Removed the `vendor` folder to make it work with go modules import.
+
+The drawing code in `internal/draw2d` is a subset of [github.com/llgcode/draw2d](https://github.com/llgcode/draw2d)
+(v0.0.0-20240627062922-0ed1ff131195), used under its BSD license: see `internal/draw2d/LICENSE`.

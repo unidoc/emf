@@ -9,7 +9,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/llgcode/draw2d"
+	"github.com/unidoc/emf/internal/draw2d"
 )
 
 type Recorder interface {
