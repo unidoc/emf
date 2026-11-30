@@ -5,7 +5,7 @@ import (
 	"image"
 	"image/draw"
 
-	"github.com/llgcode/draw2d/draw2dimg"
+	"github.com/unidoc/emf/internal/draw2d/draw2dimg"
 )
 
 type EmfFile struct {
