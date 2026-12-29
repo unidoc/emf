@@ -6,56 +6,63 @@ package draw2dimg
 import (
 	"image"
 	"image/color"
-	"image/draw"
 
 	"github.com/unidoc/emf/internal/draw2d"
 	"github.com/unidoc/emf/internal/draw2d/draw2dbase"
 
-	"github.com/unidoc/freetype/raster"
+	"github.com/unidoc/emf/internal/raster"
 )
-
-// Painter implements the freetype raster.Painter and has a SetColor method like the RGBAPainter
-type Painter interface {
-	raster.Painter
-	SetColor(color color.Color)
-}
 
 // GraphicContext is the implementation of draw2d.GraphicContext for a raster image
 type GraphicContext struct {
 	*draw2dbase.StackGraphicContext
-	painter          Painter
+	painter          *painter
 	fillRasterizer   *raster.Rasterizer
 	strokeRasterizer *raster.Rasterizer
+	width, height    int
+	work             *work
 }
 
-// NewGraphicContext creates a new Graphic context from an image.
-func NewGraphicContext(img draw.Image) *GraphicContext {
-
-	var painter Painter
-	switch selectImage := img.(type) {
-	case *image.RGBA:
-		painter = raster.NewRGBAPainter(selectImage)
-	default:
-		panic("Image type not supported")
-	}
-	return NewGraphicContextWithPainter(img, painter)
-}
-
-// NewGraphicContextWithPainter creates a new Graphic context from an image and a Painter (see Freetype-go)
-func NewGraphicContextWithPainter(img draw.Image, painter Painter) *GraphicContext {
+// NewGraphicContext creates a new Graphic context from an image. The context stops
+// drawing after maxWork units of work, a unit is about one nanosecond.
+func NewGraphicContext(img *image.RGBA, maxWork int64) *GraphicContext {
 	width, height := img.Bounds().Dx(), img.Bounds().Dy()
-	gc := &GraphicContext{
-		draw2dbase.NewStackGraphicContext(),
-		painter,
-		raster.NewRasterizer(width, height),
-		raster.NewRasterizer(width, height),
+	w := &work{left: maxWork}
+	return &GraphicContext{
+		StackGraphicContext: draw2dbase.NewStackGraphicContext(),
+		painter:             newPainter(img, w),
+		fillRasterizer:      raster.NewRasterizer(width, height),
+		strokeRasterizer:    raster.NewRasterizer(width, height),
+		width:               width,
+		height:              height,
+		work:                w,
 	}
-	return gc
+}
+
+// UseWork adds n units to the work done by the context.
+func (gc *GraphicContext) UseWork(n int64) {
+	gc.work.use(n)
+}
+
+// WorkDone reports whether the context has stopped drawing.
+func (gc *GraphicContext) WorkDone() bool {
+	return gc.work.done()
+}
+
+func (gc *GraphicContext) fillBuilder() *FtLineBuilder {
+	return newFtLineBuilder(gc.fillRasterizer, gc.width, gc.height, gc.work)
+}
+
+func (gc *GraphicContext) strokeBuilder() *FtLineBuilder {
+	return newFtLineBuilder(gc.strokeRasterizer, gc.width, gc.height, gc.work)
 }
 
 func (gc *GraphicContext) paint(rasterizer *raster.Rasterizer, color color.Color) {
-	gc.painter.SetColor(color)
-	rasterizer.Rasterize(gc.painter)
+	// a shape that is not complete is not painted
+	if !gc.work.done() && !rasterizer.Overflow() {
+		gc.painter.SetColor(color)
+		rasterizer.Rasterize(gc.painter)
+	}
 	rasterizer.Clear()
 	gc.Current.Path.Clear()
 }
@@ -65,7 +72,7 @@ func (gc *GraphicContext) Stroke(paths ...*draw2d.Path) {
 	paths = append(paths, gc.Current.Path)
 	gc.strokeRasterizer.UseNonZeroWinding = true
 
-	stroker := draw2dbase.NewLineStroker(gc.Current.Cap, gc.Current.Join, draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: FtLineBuilder{Adder: gc.strokeRasterizer}})
+	stroker := draw2dbase.NewLineStroker(gc.Current.Cap, gc.Current.Join, draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: gc.strokeBuilder()})
 	stroker.HalfLineWidth = gc.Current.LineWidth / 2
 
 	var liner draw2dbase.Flattener
@@ -87,7 +94,7 @@ func (gc *GraphicContext) Fill(paths ...*draw2d.Path) {
 	gc.fillRasterizer.UseNonZeroWinding = gc.Current.FillRule == draw2d.FillRuleWinding
 
 	/**** first method ****/
-	flattener := draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: FtLineBuilder{Adder: gc.fillRasterizer}}
+	flattener := draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: gc.fillBuilder()}
 	for _, p := range paths {
 		draw2dbase.Flatten(p, flattener, gc.Current.Tr.GetScale())
 	}
@@ -101,9 +108,9 @@ func (gc *GraphicContext) FillStroke(paths ...*draw2d.Path) {
 	gc.fillRasterizer.UseNonZeroWinding = gc.Current.FillRule == draw2d.FillRuleWinding
 	gc.strokeRasterizer.UseNonZeroWinding = true
 
-	flattener := draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: FtLineBuilder{Adder: gc.fillRasterizer}}
+	flattener := draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: gc.fillBuilder()}
 
-	stroker := draw2dbase.NewLineStroker(gc.Current.Cap, gc.Current.Join, draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: FtLineBuilder{Adder: gc.strokeRasterizer}})
+	stroker := draw2dbase.NewLineStroker(gc.Current.Cap, gc.Current.Join, draw2dbase.Transformer{Tr: gc.Current.Tr, Flattener: gc.strokeBuilder()})
 	stroker.HalfLineWidth = gc.Current.LineWidth / 2
 
 	var liner draw2dbase.Flattener

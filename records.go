@@ -22,9 +22,11 @@ type Record struct {
 
 func (r *Record) Draw(ctx *context) {}
 
+// readRecord reads one record from its own bytes and moves the reader to the next record.
 func readRecord(reader *bytes.Reader) (Recorder, error) {
 	var rec Record
 
+	offset := reader.Size() - int64(reader.Len())
 	if err := binary.Read(reader, binary.LittleEndian, &rec); err != nil {
 		return nil, err
 	}
@@ -34,13 +36,26 @@ func readRecord(reader *bytes.Reader) (Recorder, error) {
 		return nil, fmt.Errorf("unknown record %#v", rec.Type)
 	}
 
-	if fn != nil {
-		return fn(reader, rec.Size)
+	if rec.Size < recordHeaderSize || int64(rec.Size)-recordHeaderSize > int64(reader.Len()) {
+		return nil, fmt.Errorf("record %#x at offset %d has invalid size %d", rec.Type, offset, rec.Size)
 	}
 
-	// default implementation skips record data
-	_, err := reader.Seek(int64(rec.Size-8), io.SeekCurrent)
-	return &rec, err
+	if fn == nil {
+		// default implementation skips record data
+		_, err := reader.Seek(int64(rec.Size)-recordHeaderSize, io.SeekCurrent)
+		return &rec, err
+	}
+
+	data := make([]byte, rec.Size-recordHeaderSize)
+	if _, err := io.ReadFull(reader, data); err != nil {
+		return nil, err
+	}
+
+	r, err := fn(bytes.NewReader(data), rec.Size)
+	if err != nil {
+		return nil, fmt.Errorf("record %#x at offset %d: %w", rec.Type, offset, err)
+	}
+	return r, nil
 }
 
 type HeaderRecord struct {
@@ -113,9 +128,14 @@ func readHeaderRecord(reader *bytes.Reader, size uint32) (Recorder, error) {
 	if err := binary.Read(reader, binary.LittleEndian, &r.Millimeters); err != nil {
 		return nil, err
 	}
-	// skip the rest of structure
-	reader.Seek(int64(size), io.SeekStart)
+
 	return r, nil
+}
+
+// imageSize returns the size of the output image. The bounds are inclusive.
+func (r *HeaderRecord) imageSize() (width, height int64) {
+	return int64(r.Bounds.Right) - int64(r.Bounds.Left) + 1,
+		int64(r.Bounds.Bottom) - int64(r.Bounds.Top) + 1
 }
 
 type SetwindowextexRecord struct {
@@ -419,6 +439,14 @@ func readSavedcRecord(reader *bytes.Reader, size uint32) (Recorder, error) {
 }
 
 func (r *SavedcRecord) Draw(ctx *context) {
+	size := len(ctx.Current.Path.Points) + len(ctx.Current.Path.Components)
+	if ctx.skippedSaves > 0 || ctx.savedPath+size > maxSavedPath {
+		ctx.skippedSaves++
+		return
+	}
+	ctx.UseWork(int64(size) * 4)
+	ctx.savedPath += size
+	ctx.savedSizes = append(ctx.savedSizes, size)
 	ctx.Save()
 }
 
@@ -439,6 +467,14 @@ func readRestoredcRecord(reader *bytes.Reader, size uint32) (Recorder, error) {
 }
 
 func (r *RestoredcRecord) Draw(ctx *context) {
+	if ctx.skippedSaves > 0 {
+		ctx.skippedSaves--
+		return
+	}
+	if n := len(ctx.savedSizes); n > 0 {
+		ctx.savedPath -= ctx.savedSizes[n-1]
+		ctx.savedSizes = ctx.savedSizes[:n-1]
+	}
 	ctx.Restore()
 }
 
@@ -819,8 +855,6 @@ type CommentRecord struct {
 func readCommentRecord(reader *bytes.Reader, size uint32) (Recorder, error) {
 	r := &CommentRecord{}
 	r.Record = Record{Type: EMR_COMMENT, Size: size}
-	// skip record data
-	reader.Seek(int64(r.Size-8), io.SeekCurrent)
 	return r, nil
 }
 
@@ -844,9 +878,6 @@ func readExtcreatefontindirectwRecord(reader *bytes.Reader, size uint32) (Record
 	if err != nil {
 		return nil, err
 	}
-
-	// skip the rest because we read only limited amount of data (LogFont) here
-	reader.Seek(int64(r.Size-(12+92)), io.SeekCurrent)
 
 	return r, nil
 }
@@ -884,7 +915,7 @@ func readExttextoutwRecord(reader *bytes.Reader, size uint32) (Recorder, error) 
 	}
 
 	var err error
-	r.wEmrText, err = readEmrText(reader, reader.Len()+36)
+	r.wEmrText, err = readEmrText(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -911,8 +942,9 @@ func readPolybezier16Record(reader *bytes.Reader, size uint32) (Recorder, error)
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	var err error
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -920,8 +952,11 @@ func readPolybezier16Record(reader *bytes.Reader, size uint32) (Recorder, error)
 }
 
 func (r *Polybezier16Record) Draw(ctx *context) {
+	if len(r.aPoints)%3 != 1 {
+		return
+	}
 	ctx.MoveTo(float64(r.aPoints[0].X), float64(r.aPoints[0].Y))
-	for i := 1; i < int(r.Count); i = i + 3 {
+	for i := 1; i < len(r.aPoints); i = i + 3 {
 		ctx.CubicCurveTo(
 			float64(r.aPoints[i].X), float64(r.aPoints[i].Y),
 			float64(r.aPoints[i+1].X), float64(r.aPoints[i+1].Y),
@@ -949,8 +984,9 @@ func readPolygon16Record(reader *bytes.Reader, size uint32) (Recorder, error) {
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	var err error
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -958,8 +994,11 @@ func readPolygon16Record(reader *bytes.Reader, size uint32) (Recorder, error) {
 }
 
 func (r *Polygon16Record) Draw(ctx *context) {
+	if len(r.aPoints) == 0 {
+		return
+	}
 	ctx.MoveTo(float64(r.aPoints[0].X), float64(r.aPoints[0].Y))
-	for i := 1; i < int(r.Count); i++ {
+	for i := 1; i < len(r.aPoints); i++ {
 		ctx.LineTo(float64(r.aPoints[i].X), float64(r.aPoints[i].Y))
 	}
 	ctx.Close()
@@ -985,8 +1024,9 @@ func readPolyline16Record(reader *bytes.Reader, size uint32) (Recorder, error) {
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	var err error
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -994,8 +1034,11 @@ func readPolyline16Record(reader *bytes.Reader, size uint32) (Recorder, error) {
 }
 
 func (r *Polyline16Record) Draw(ctx *context) {
+	if len(r.aPoints) == 0 {
+		return
+	}
 	ctx.MoveTo(float64(r.aPoints[0].X), float64(r.aPoints[0].Y))
-	for i := 1; i < int(r.Count); i++ {
+	for i := 1; i < len(r.aPoints); i++ {
 		ctx.LineTo(float64(r.aPoints[i].X), float64(r.aPoints[i].Y))
 	}
 }
@@ -1019,8 +1062,9 @@ func readPolybezierto16Record(reader *bytes.Reader, size uint32) (Recorder, erro
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	var err error
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1028,7 +1072,10 @@ func readPolybezierto16Record(reader *bytes.Reader, size uint32) (Recorder, erro
 }
 
 func (r *Polybezierto16Record) Draw(ctx *context) {
-	for i := 0; i < int(r.Count); i = i + 3 {
+	if len(r.aPoints)%3 != 0 {
+		return
+	}
+	for i := 0; i < len(r.aPoints); i = i + 3 {
 		ctx.CubicCurveTo(
 			float64(r.aPoints[i].X), float64(r.aPoints[i].Y),
 			float64(r.aPoints[i+1].X), float64(r.aPoints[i+1].Y),
@@ -1056,8 +1103,9 @@ func readPolylineto16Record(reader *bytes.Reader, size uint32) (Recorder, error)
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	var err error
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1065,7 +1113,7 @@ func readPolylineto16Record(reader *bytes.Reader, size uint32) (Recorder, error)
 }
 
 func (r *Polylineto16Record) Draw(ctx *context) {
-	for i := 0; i < int(r.Count); i++ {
+	for i := 0; i < len(r.aPoints); i++ {
 		ctx.LineTo(float64(r.aPoints[i].X), float64(r.aPoints[i].Y))
 	}
 }
@@ -1095,13 +1143,14 @@ func readPolypolygon16Record(reader *bytes.Reader, size uint32) (Recorder, error
 		return nil, err
 	}
 
-	r.PolygonPointCount = make([]uint32, r.NumberOfPolygons)
-	if err := binary.Read(reader, binary.LittleEndian, &r.PolygonPointCount); err != nil {
+	var err error
+	r.PolygonPointCount, err = readUint32s(reader, r.NumberOfPolygons)
+	if err != nil {
 		return nil, err
 	}
 
-	r.aPoints = make([]PointS, r.Count)
-	if err := binary.Read(reader, binary.LittleEndian, &r.aPoints); err != nil {
+	r.aPoints, err = readPoints16(reader, r.Count)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1109,9 +1158,20 @@ func readPolypolygon16Record(reader *bytes.Reader, size uint32) (Recorder, error
 }
 
 func (r *Polypolygon16Record) Draw(ctx *context) {
+	var total uint64
+	for _, count := range r.PolygonPointCount {
+		total += uint64(count)
+	}
+	if total > uint64(len(r.aPoints)) {
+		return
+	}
+
 	idx := 0
-	for p := 0; p < int(r.NumberOfPolygons); p++ {
-		pCount := int(r.PolygonPointCount[p])
+	for _, count := range r.PolygonPointCount {
+		if count == 0 {
+			continue
+		}
+		pCount := int(count)
 		ctx.MoveTo(float64(r.aPoints[idx].X), float64(r.aPoints[idx].Y))
 		for i := 1; i < pCount; i++ {
 			ctx.LineTo(float64(r.aPoints[idx+i].X), float64(r.aPoints[idx+i].Y))
@@ -1168,21 +1228,18 @@ func readExtcreatepenRecord(reader *bytes.Reader, size uint32) (Recorder, error)
 		return r, nil
 	}
 
-	// BitmapBuffer
-	// skipping UndefinedSpace
-	reader.Seek(int64(r.offBmi-52-(r.elp.NumStyleEntries*4)), io.SeekCurrent)
-
 	// record does not contain bitmap
-	if r.cbBmi == 0 {
+	if r.cbBmi == 0 || r.cbBits == 0 {
 		return r, nil
 	}
 
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return nil, err
+	// the bitmap is not drawn, so a wrong offset does not make the file invalid
+	if err := seekRecord(reader, int64(r.offBits)); err != nil {
+		return r, nil
 	}
 
-	r.BitsSrc = make([]byte, r.cbBits)
-	if _, err := reader.Read(r.BitsSrc); err != nil {
+	r.BitsSrc, err = readBits(reader, r.cbBits)
+	if err != nil {
 		return nil, err
 	}
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"image/color"
-	"io"
 	"strings"
 	"unicode/utf16"
 )
@@ -51,8 +50,9 @@ func readLogPenEx(reader *bytes.Reader) (LogPenEx, error) {
 	}
 
 	if r.PenStyle == PS_USERSTYLE && r.NumStyleEntries > 0 {
-		r.StyleEntry = make([]uint32, r.NumStyleEntries)
-		if err := binary.Read(reader, binary.LittleEndian, &r.StyleEntry); err != nil {
+		var err error
+		r.StyleEntry, err = readUint32s(reader, r.NumStyleEntries)
+		if err != nil {
 			return r, err
 		}
 	}
@@ -81,7 +81,7 @@ type EmrText struct {
 	OutputDx     []uint32
 }
 
-func readEmrText(reader *bytes.Reader, offset int) (EmrText, error) {
+func readEmrText(reader *bytes.Reader) (EmrText, error) {
 	r := EmrText{}
 	if err := binary.Read(reader, binary.LittleEndian, &r.Reference); err != nil {
 		return r, err
@@ -102,22 +102,33 @@ func readEmrText(reader *bytes.Reader, offset int) (EmrText, error) {
 		return r, err
 	}
 
-	// UndefinedSpace1
-	reader.Seek(int64(int(r.offString)-(offset-reader.Len())), io.SeekCurrent)
+	if r.Chars == 0 {
+		return r, nil
+	}
+
+	if err := seekRecord(reader, int64(r.offString)); err != nil {
+		return r, err
+	}
+	if err := checkCount(reader, r.Chars, 2); err != nil {
+		return r, err
+	}
 	b := make([]uint16, r.Chars)
 	if err := binary.Read(reader, binary.LittleEndian, &b); err != nil {
 		return r, err
 	}
 	r.OutputString = string(utf16.Decode(b))
 
-	// UndefinedSpace2
-	reader.Seek(int64(int(r.offDx)-(offset-reader.Len())), io.SeekCurrent)
-	r.OutputDx = make([]uint32, r.Chars)
-	if err := binary.Read(reader, binary.LittleEndian, &r.OutputDx); err != nil {
-		return r, err
+	// no character spacing
+	if r.offDx == 0 {
+		return r, nil
 	}
 
-	return r, nil
+	if err := seekRecord(reader, int64(r.offDx)); err != nil {
+		return r, err
+	}
+	var err error
+	r.OutputDx, err = readUint32s(reader, r.Chars)
+	return r, err
 }
 
 type LogFont struct {

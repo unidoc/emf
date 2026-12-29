@@ -102,12 +102,7 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 		}
 	}
 
-	// no bitmap data
-	if r.offBmiSrc == 0 {
-		return r, nil
-	}
-
-	// defined record size to skip UndefinedSpace
+	// size of the fields before the bitmap
 	var rsize uint32
 	if r.Type == EMR_STRETCHBLT {
 		rsize = 108
@@ -115,21 +110,65 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 		rsize = 100
 	}
 
-	// BitmapBuffer
-	// skipping UndefinedSpace1
-	reader.Seek(int64(r.offBmiSrc-rsize), io.SeekCurrent)
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return nil, err
-	}
-
-	// skipping UndefinedSpace2
-	reader.Seek(int64(r.offBitsSrc-rsize-r.BmiSrc.HeaderSize), io.SeekCurrent)
-	r.BitsSrc = make([]byte, r.cbBitsSrc)
-	if _, err := reader.Read(r.BitsSrc); err != nil {
+	if err := r.readBitmap(reader, rsize); err != nil {
 		return nil, err
 	}
 
 	return r, nil
+}
+
+// readBitmap reads the bitmap that follows the first rsize bytes of the record.
+func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) error {
+	// no bitmap data
+	if r.offBmiSrc == 0 {
+		return nil
+	}
+
+	// BitmapBuffer
+	// skipping UndefinedSpace1
+	if r.offBmiSrc < rsize {
+		return fmt.Errorf("invalid bitmap header offset %d", r.offBmiSrc)
+	}
+	if err := seekRecord(reader, int64(r.offBmiSrc)); err != nil {
+		return err
+	}
+	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
+		return err
+	}
+
+	// skipping UndefinedSpace2
+	space := int64(r.offBitsSrc) - int64(r.offBmiSrc) - int64(r.BmiSrc.HeaderSize)
+	if space < 0 || space > int64(reader.Len()) {
+		return fmt.Errorf("invalid bitmap data offset %d", r.offBitsSrc)
+	}
+	if _, err := reader.Seek(space, io.SeekCurrent); err != nil {
+		return err
+	}
+
+	var err error
+	r.BitsSrc, err = readBits(reader, r.cbBitsSrc)
+	return err
+}
+
+// validSize reports whether the bitmap has valid dimensions and enough data for them.
+func (r *bitmapRecord) validSize() bool {
+	width, height := int64(r.BmiSrc.Width), int64(r.BmiSrc.Height)
+	if width <= 0 || height == 0 || checkImageSize(width, height) != nil {
+		return false
+	}
+	// height is negative for top-down bitmaps
+	if height < 0 {
+		height = -height
+	}
+
+	bits := width * int64(r.BmiSrc.BitCount)
+	line := (bits + 31) / 32 * 4
+	last := line
+	if r.BmiSrc.BitCount == BI_BITCOUNT_1 {
+		// the padding of the last line is not used
+		last = (bits + 7) / 8
+	}
+	return line*(height-1)+last <= int64(len(r.BitsSrc))
 }
 
 func (r *bitmapRecord) readImage() image.Image {
@@ -145,6 +184,11 @@ func (r *bitmapRecord) readImage() image.Image {
 
 	if !ok {
 		fmt.Fprintln(os.Stderr, "emf: unsupported bitmap type", r.BmiSrc.BitCount)
+		return nil
+	}
+
+	if !r.validSize() {
+		fmt.Fprintln(os.Stderr, "emf: invalid bitmap size", r.BmiSrc.Width, r.BmiSrc.Height)
 		return nil
 	}
 
@@ -244,9 +288,12 @@ func (r *bitmapRecord) Draw(ctx *context) {
 
 	// dest image rectangle
 	tx, ty := ctx.GetMatrixTransform().GetTranslation()
+	if !validTranslation(tx) || !validTranslation(ty) {
+		return
+	}
 	rect := image.Rect(
-		int(r.Bounds.Left)+int(tx), int(r.Bounds.Top)+int(ty),
-		int(r.Bounds.Right)+int(tx), int(r.Bounds.Bottom)+int(ty))
+		destCoord(r.Bounds.Left, tx), destCoord(r.Bounds.Top, ty),
+		destCoord(r.Bounds.Right, tx), destCoord(r.Bounds.Bottom, ty))
 
 	// Record bounds often differs for 1px with image size.
 	// Call scaling only if image size is bigger than record bounds because
@@ -349,17 +396,7 @@ func readStretchdibitsRecord(reader *bytes.Reader, size uint32) (Recorder, error
 		return nil, err
 	}
 
-	// BitmapBuffer
-	// skipping UndefinedSpace1
-	reader.Seek(int64(r.offBmiSrc-80), io.SeekCurrent)
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return nil, err
-	}
-
-	// skipping UndefinedSpace2
-	reader.Seek(int64(r.offBitsSrc-80-r.BmiSrc.HeaderSize), io.SeekCurrent)
-	r.BitsSrc = make([]byte, r.cbBitsSrc)
-	if _, err := reader.Read(r.BitsSrc); err != nil {
+	if err := r.readBitmap(reader, 80); err != nil {
 		return nil, err
 	}
 
