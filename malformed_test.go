@@ -244,7 +244,14 @@ func TestDrawWork(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		bitmaps = append(bitmaps, bitmap...)
 	}
+	// lines between y = -1 and y = 0 are rounded to row 0
+	above := make([]PointS, 3000)
+	for i := range above {
+		above[i] = PointS{int16(i%2*65535 - 32768), int16(i % 2)}
+	}
 	files := map[string][]byte{
+		"row above":  emfFile(rec(EMR_SETWORLDTRANSFORM, XForm{2, 0, 0, 0.5, 0, -0.9}), points16(EMR_POLYLINE16, above...), rec(EMR_FILLPATH, RectL{})),
+		"row edge":   emfFile(rec(EMR_SETWORLDTRANSFORM, XForm{2, 0, 0, 0.02, 0, -1}), points16(EMR_POLYLINE16, above...), rec(EMR_FILLPATH, RectL{})),
 		"nan arcs":   emfFile(scale(math.NaN()), arcs),
 		"bitmaps":    emfFile(bitmaps),
 		"lines":      emfFileBounds(RectL{0, 0, 32767, 1023}, points16(EMR_POLYLINE16, lines...), rec(EMR_FILLPATH, RectL{})),

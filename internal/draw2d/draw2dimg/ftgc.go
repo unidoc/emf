@@ -65,6 +65,7 @@ func (gc *GraphicContext) paintRows(min, max int, trace func(draw2dbase.Flattene
 		Flattener: newFtLineBuilder(gc.rasterizer, gc.width, gc.height, min, max, gc.work),
 	})
 
+	gc.rasterizer.Flush()
 	overflow := gc.rasterizer.Overflow()
 	// a shape that is not complete is not painted
 	if !gc.work.done() && !overflow {

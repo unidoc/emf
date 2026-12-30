@@ -82,6 +82,11 @@ func (r *Rasterizer) SetRows(min, max int) {
 	r.minRow, r.maxRow = min, max
 }
 
+// Flush saves the current cell. It must be called before the last check of Overflow.
+func (r *Rasterizer) Flush() {
+	r.saveCell()
+}
+
 // Overflow reports whether the shape has too many cells in the rows set by SetRows.
 func (r *Rasterizer) Overflow() bool {
 	return r.overflow

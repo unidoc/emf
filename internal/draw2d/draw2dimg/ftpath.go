@@ -112,15 +112,21 @@ func (liner *FtLineBuilder) toClip(x, y float64) (float64, float64) {
 // in the rows of the rasterizer.
 func (liner *FtLineBuilder) addLine(x0, y0, x1, y1 float64) {
 	top, bottom := math.Min(y0, y1), math.Max(y0, y1)
-	// the margin is for coordinates that are rounded towards row 0
-	if bottom < liner.minRow-1 || top > liner.maxRow {
+	// the rasterizer rounds coordinates between -1 and 0 to row 0
+	minRow := liner.minRow - 1
+	if bottom < minRow || top > liner.maxRow {
 		liner.Adder.Start(toFixed(x1, y1))
 		return
 	}
 	if y0 != y1 {
 		height := bottom - top
-		rows := math.Max(math.Min(bottom, liner.maxRow)-math.Max(top, liner.minRow), 0)
-		cells := (math.Abs(x1-x0) + height) * rows / height
+		rows := math.Max(math.Min(bottom, liner.maxRow)-math.Max(top, minRow), 0)
+		width := math.Abs(x1 - x0)
+		cells := (width + height) * rows / height
+		if liner.minRow == 0 && top <= -1 && bottom > -1 && bottom < 0 {
+			// the rasterizer extends the line to y = 0
+			cells += width / math.Max(height, 1.0/64)
+		}
 		liner.work.use(int64(height*rowCost + cells*cellCost))
 	}
 	if !liner.work.done() {
