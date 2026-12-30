@@ -20,8 +20,9 @@ import (
 const (
 	// minCompactCells is the number of cells at which equal cells are first merged.
 	minCompactCells = 1 << 16
-	// maxCells limits the cells of a shape, 24 bytes per cell.
-	maxCells = 1 << 24
+	// maxCells limits the cells in memory, 24 bytes per cell. It is more than
+	// the cells of a few rows of the widest image.
+	maxCells = 1 << 22
 )
 
 // A cell is the accumulated area/coverage for the pixel at (xi, yi).
@@ -48,6 +49,8 @@ type Rasterizer struct {
 	UseNonZeroWinding bool
 
 	width, height int
+	// The rows to rasterize.
+	minRow, maxRow int
 
 	// The current pen position.
 	a fixed.Point26_6
@@ -60,6 +63,8 @@ type Rasterizer struct {
 	// Number of cells at which they are merged.
 	compactAt int
 	overflow  bool
+	// Number of cells that have been sorted.
+	sortedCells int64
 
 	// Buffers.
 	sorted  []cell
@@ -69,12 +74,24 @@ type Rasterizer struct {
 
 // NewRasterizer creates a new Rasterizer with the given bounds.
 func NewRasterizer(width, height int) *Rasterizer {
-	return &Rasterizer{width: width, height: height, compactAt: minCompactCells}
+	return &Rasterizer{width: width, height: height, maxRow: height, compactAt: minCompactCells}
 }
 
-// Overflow reports whether the shape has too many cells to be rasterized.
+// SetRows limits the rasterizer to the rows from min to max.
+func (r *Rasterizer) SetRows(min, max int) {
+	r.minRow, r.maxRow = min, max
+}
+
+// Overflow reports whether the shape has too many cells in the rows set by SetRows.
 func (r *Rasterizer) Overflow() bool {
 	return r.overflow
+}
+
+// SortedCells returns the number of cells that have been sorted since the last call.
+func (r *Rasterizer) SortedCells() int64 {
+	n := r.sortedCells
+	r.sortedCells = 0
+	return n
 }
 
 // saveCell saves any accumulated r.area/r.cover for (r.xi, r.yi).
@@ -85,7 +102,7 @@ func (r *Rasterizer) saveCell() {
 	area, cover := r.area, r.cover
 	r.area, r.cover = 0, 0
 
-	if r.yi < 0 || r.yi >= r.height || r.overflow {
+	if r.yi < r.minRow || r.yi >= r.maxRow || r.overflow {
 		return
 	}
 	xi := r.xi
@@ -110,6 +127,7 @@ func (r *Rasterizer) saveCell() {
 
 // compact sorts the cells by yi and xi and merges the cells of the same pixel.
 func (r *Rasterizer) compact() {
+	r.sortedCells += int64(len(r.cells))
 	if len(r.cells) < (r.width+r.height)/8 {
 		sort.Sort(cellSorter(r.cells))
 	} else {
@@ -170,6 +188,10 @@ func (r *Rasterizer) setCell(xi, yi int) {
 // x0 to x1 in the horizontal direction (in 26.6 fixed point co-ordinates)
 // and from y0f to y1f fractional vertical units within that scanline.
 func (r *Rasterizer) scan(yi int, x0, y0f, x1, y1f fixed.Int26_6) {
+	// The cells of the other rows are not saved.
+	if yi < r.minRow || yi >= r.maxRow {
+		return
+	}
 	// Break the 26.6 fixed point X co-ordinates into integral and fractional parts.
 	x0i := int(x0) / 64
 	x0f := x0 - fixed.Int26_6(64*x0i)

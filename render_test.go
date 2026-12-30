@@ -53,3 +53,40 @@ func TestValidFilesPixels(t *testing.T) {
 		})
 	}
 }
+
+// TestDenseShape checks a shape that is drawn in parts, with the checksum of the v0.3.0 output.
+func TestDenseShape(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("floating-point results differ between architectures")
+	}
+
+	recs := append(rec(EMR_CREATEPEN, 1, 0, PointL{3, 0}, 0), rec(EMR_SELECTOBJECT, 1)...)
+	for x := int32(0); x < 5000; x += 20 {
+		recs = append(recs, rec(EMR_MOVETOEX, PointL{x, 0})...)
+		recs = append(recs, rec(EMR_LINETO, PointL{4999 - x, 6999})...)
+	}
+	file, err := ReadFile(emfFileBounds(RectL{0, 0, 4999, 6999}, recs, strokePath()))
+	require.NoError(t, err)
+	ctx := file.drawContext(maxDrawWork / 8)
+	require.False(t, ctx.WorkDone())
+	require.Equal(t, uint32(0x3141e5f7), crc32.ChecksumIEEE(pixels(ctx.img)))
+}
+
+// TestBitmapHeaderSize checks that the bitmap data is found after longer headers.
+func TestBitmapHeaderSize(t *testing.T) {
+	bits := pattern(1200)
+	draw := func(headerSize int) []byte {
+		dib := dibHeader(20, 20, 24)
+		dib.HeaderSize = uint32(headerSize)
+		file, err := ReadFile(emfFile(rec(EMR_STRETCHDIBITS, RectL{0, 0, 20, 20}, PointL{}, PointL{}, SizeL{20, 20},
+			80, headerSize, 80+headerSize, len(bits), 0, 0x00CC0020, SizeL{20, 20},
+			dib, make([]byte, headerSize-40), bits)))
+		require.NoError(t, err)
+		return pixels(file.Draw())
+	}
+
+	expected := draw(40)
+	for _, headerSize := range []int{108, 124} {
+		require.True(t, string(expected) == string(draw(headerSize)), "header size %d", headerSize)
+	}
+}

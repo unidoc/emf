@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"io"
 	"os"
 
 	"github.com/unidoc/emf/internal/downscale"
@@ -137,11 +136,10 @@ func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) error {
 	}
 
 	// skipping UndefinedSpace2
-	space := int64(r.offBitsSrc) - int64(r.offBmiSrc) - int64(r.BmiSrc.HeaderSize)
-	if space < 0 || space > int64(reader.Len()) {
+	if r.offBitsSrc < rsize {
 		return fmt.Errorf("invalid bitmap data offset %d", r.offBitsSrc)
 	}
-	if _, err := reader.Seek(space, io.SeekCurrent); err != nil {
+	if err := seekRecord(reader, int64(r.offBitsSrc)); err != nil {
 		return err
 	}
 
@@ -202,17 +200,12 @@ func (r *bitmapRecord) readImage() image.Image {
 	case BI_BITCOUNT_1:
 		img := image.NewRGBA(image.Rect(0, 0, width, height))
 		// we don't read it
-		colors := map[int][]byte{0: {0, 0, 0, 0}, 1: {255, 255, 255, 0}}
-
-		mask := []byte{0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01}
+		colors := [2][4]byte{{0, 0, 0, 0}, {255, 255, 255, 0}}
 
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				p := img.PixOffset(x, height-y-1)
-				c := colors[0]
-				if (r.BitsSrc[y*bpl+x/8] & mask[x%8]) > 0 {
-					c = colors[1]
-				}
+				c := &colors[r.BitsSrc[y*bpl+x/8]>>(7-uint(x)%8)&1]
 				img.Pix[p+0] = c[2]
 				img.Pix[p+1] = c[1]
 				img.Pix[p+2] = c[0]

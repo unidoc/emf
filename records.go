@@ -439,7 +439,7 @@ func readSavedcRecord(reader *bytes.Reader, size uint32) (Recorder, error) {
 }
 
 func (r *SavedcRecord) Draw(ctx *context) {
-	size := len(ctx.Current.Path.Points) + len(ctx.Current.Path.Components)
+	size := len(ctx.Current.Path.Points) + len(ctx.Current.Path.Components) + savedStateSize
 	if ctx.skippedSaves > 0 || ctx.savedPath+size > maxSavedPath {
 		ctx.skippedSaves++
 		return

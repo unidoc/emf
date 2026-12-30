@@ -1,6 +1,7 @@
 package emf
 
 import (
+	"bytes"
 	"math"
 	"runtime"
 	"testing"
@@ -297,6 +298,16 @@ func TestManyCurves(t *testing.T) {
 	pix, _, err := readAndDraw(t, emfFile(points16(EMR_POLYBEZIER16, above...), curve, fill))
 	require.NoError(t, err)
 	require.True(t, string(expected) == string(pix), "the curve is not smooth")
+}
+
+// TestEmptySavedStates checks that saved states without a path are limited.
+func TestEmptySavedStates(t *testing.T) {
+	recs := bytes.Repeat(rec(EMR_SAVEDC), 1<<20)
+	file, err := ReadFile(emfFile(recs))
+	require.NoError(t, err)
+	ctx := file.drawContext(maxDrawWork)
+	require.LessOrEqual(t, len(ctx.savedSizes), maxSavedPath/savedStateSize)
+	require.Equal(t, 1<<20, len(ctx.savedSizes)+ctx.skippedSaves)
 }
 
 func TestDrawWithoutHeader(t *testing.T) {

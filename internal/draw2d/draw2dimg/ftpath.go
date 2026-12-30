@@ -27,10 +27,13 @@ type FtLineBuilder struct {
 	// current point
 	x, y float64
 	work *work
+	// rows of the rasterizer
+	minRow, maxRow float64
 }
 
 // newFtLineBuilder creates a builder for an image of the given size.
-func newFtLineBuilder(adder *raster.Rasterizer, width, height int, w *work) *FtLineBuilder {
+// The adder rasterizes the rows from minRow to maxRow.
+func newFtLineBuilder(adder *raster.Rasterizer, width, height, minRow, maxRow int, w *work) *FtLineBuilder {
 	return &FtLineBuilder{
 		Adder: adder,
 		minX:  -1,
@@ -38,6 +41,9 @@ func newFtLineBuilder(adder *raster.Rasterizer, width, height int, w *work) *FtL
 		maxX:  float64(width) + 1,
 		maxY:  float64(height) + 1,
 		work:  w,
+
+		minRow: float64(minRow),
+		maxRow: float64(maxRow),
 	}
 }
 
@@ -54,7 +60,7 @@ func (liner *FtLineBuilder) MoveTo(x, y float64) {
 
 func (liner *FtLineBuilder) LineTo(x, y float64) {
 	liner.work.use(lineCost)
-	if liner.work.done() || math.IsNaN(x) || math.IsNaN(y) {
+	if liner.work.done() || liner.Adder.Overflow() || math.IsNaN(x) || math.IsNaN(y) {
 		return
 	}
 	x0, y0 := liner.x, liner.y
@@ -102,10 +108,20 @@ func (liner *FtLineBuilder) toClip(x, y float64) (float64, float64) {
 	return clamp(x, liner.minX, liner.maxX), clamp(y, liner.minY, liner.maxY)
 }
 
-// addLine passes a line to the rasterizer and counts the pixels that it crosses.
+// addLine passes a line to the rasterizer and counts the pixels that it crosses
+// in the rows of the rasterizer.
 func (liner *FtLineBuilder) addLine(x0, y0, x1, y1 float64) {
+	top, bottom := math.Min(y0, y1), math.Max(y0, y1)
+	// the margin is for coordinates that are rounded towards row 0
+	if bottom < liner.minRow-1 || top > liner.maxRow {
+		liner.Adder.Start(toFixed(x1, y1))
+		return
+	}
 	if y0 != y1 {
-		liner.work.use(int64(math.Abs(x1-x0)+math.Abs(y1-y0)) * cellCost)
+		height := bottom - top
+		rows := math.Max(math.Min(bottom, liner.maxRow)-math.Max(top, liner.minRow), 0)
+		cells := (math.Abs(x1-x0) + height) * rows / height
+		liner.work.use(int64(height*rowCost + cells*cellCost))
 	}
 	if !liner.work.done() {
 		liner.Adder.Add1(toFixed(x1, y1))

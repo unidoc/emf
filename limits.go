@@ -19,6 +19,8 @@ const (
 
 	// maxSavedPath limits the path elements copied by nested EMR_SAVEDC records.
 	maxSavedPath = 1 << 22
+	// savedStateSize is the size of a saved state without its path, in path elements.
+	savedStateSize = 32
 
 	// maxDrawWork limits the work of Draw, in units of about one nanosecond.
 	maxDrawWork = 1 << 34

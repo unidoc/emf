@@ -10,7 +10,9 @@ import (
 // Costs of the drawing operations, in units of about one nanosecond.
 const (
 	lineCost         = 50
+	rowCost          = 4
 	cellCost         = 20
+	sortedCellCost   = 40
 	blendedPixelCost = 16
 )
 
