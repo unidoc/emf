@@ -26,3 +26,6 @@ The drawing code in `internal/draw2d` is a subset of [github.com/llgcode/draw2d]
 
 The rasterizer in `internal/raster` is a modified subset of [github.com/unidoc/freetype](https://github.com/unidoc/freetype)
 (v0.2.5), used under the FreeType License: see `internal/raster/LICENSE`.
+
+The bitmap scaler in `internal/downscale` is a modified subset of [golang.org/x/image/draw](https://pkg.go.dev/golang.org/x/image/draw),
+used under its BSD license: see `internal/downscale/LICENSE`.

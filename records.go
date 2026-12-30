@@ -914,11 +914,8 @@ func readExttextoutwRecord(reader *bytes.Reader, size uint32) (Recorder, error) 
 		return nil, err
 	}
 
-	var err error
-	r.wEmrText, err = readEmrText(reader)
-	if err != nil {
-		return nil, err
-	}
+	// the text is not drawn, so wrong text offsets do not make the file invalid
+	r.wEmrText, _ = readEmrText(reader)
 
 	return r, nil
 }

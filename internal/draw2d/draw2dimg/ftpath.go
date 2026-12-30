@@ -42,6 +42,7 @@ func newFtLineBuilder(adder *raster.Rasterizer, width, height int, w *work) *FtL
 }
 
 func (liner *FtLineBuilder) MoveTo(x, y float64) {
+	liner.work.use(lineCost)
 	if math.IsNaN(x) || math.IsNaN(y) {
 		return
 	}
@@ -52,11 +53,8 @@ func (liner *FtLineBuilder) MoveTo(x, y float64) {
 }
 
 func (liner *FtLineBuilder) LineTo(x, y float64) {
-	if math.IsNaN(x) || math.IsNaN(y) {
-		return
-	}
 	liner.work.use(lineCost)
-	if liner.work.done() {
+	if liner.work.done() || math.IsNaN(x) || math.IsNaN(y) {
 		return
 	}
 	x0, y0 := liner.x, liner.y

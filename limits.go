@@ -23,6 +23,10 @@ const (
 	// maxDrawWork limits the work of Draw, in units of about one nanosecond.
 	maxDrawWork = 1 << 34
 
+	// Costs of a source pixel of a bitmap, in the units of maxDrawWork.
+	decodePixelCost = 8
+	scalePixelCost  = 32
+
 	// maxDestCoord limits the position of a bitmap in the output image.
 	maxDestCoord = 1 << 30
 )

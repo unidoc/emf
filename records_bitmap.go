@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	xdraw "golang.org/x/image/draw"
+	"github.com/unidoc/emf/internal/downscale"
 )
 
 type bitmapRecord struct {
@@ -120,7 +120,7 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 // readBitmap reads the bitmap that follows the first rsize bytes of the record.
 func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) error {
 	// no bitmap data
-	if r.offBmiSrc == 0 {
+	if r.offBmiSrc == 0 || r.cbBmiSrc == 0 || r.cbBitsSrc == 0 {
 		return nil
 	}
 
@@ -171,16 +171,17 @@ func (r *bitmapRecord) validSize() bool {
 	return line*(height-1)+last <= int64(len(r.BitsSrc))
 }
 
-func (r *bitmapRecord) readImage() image.Image {
+// bytesPerPixel holds the supported bit counts.
+var bytesPerPixel = map[uint16]int{
+	BI_BITCOUNT_1: 0,
+	BI_BITCOUNT_3: 1,
+	BI_BITCOUNT_5: 3,
+	BI_BITCOUNT_4: 2,
+	BI_BITCOUNT_6: 4,
+}
 
-	// bytes per pixel
-	bpp, ok := map[uint16]int{
-		BI_BITCOUNT_1: 0,
-		BI_BITCOUNT_3: 1,
-		BI_BITCOUNT_5: 3,
-		BI_BITCOUNT_4: 2,
-		BI_BITCOUNT_6: 4,
-	}[r.BmiSrc.BitCount]
+func (r *bitmapRecord) readImage() image.Image {
+	bpp, ok := bytesPerPixel[r.BmiSrc.BitCount]
 
 	if !ok {
 		fmt.Fprintln(os.Stderr, "emf: unsupported bitmap type", r.BmiSrc.BitCount)
@@ -280,12 +281,22 @@ func (r *bitmapRecord) readImage() image.Image {
 	return nil
 }
 
-func (r *bitmapRecord) Draw(ctx *context) {
-	img := r.readImage()
-	if img == nil {
-		return
+// sourcePixels returns the number of pixels to decode, 0 if the bitmap is not drawn.
+func (r *bitmapRecord) sourcePixels() int64 {
+	if _, ok := bytesPerPixel[r.BmiSrc.BitCount]; !ok || !r.validSize() {
+		return 0
 	}
+	if r.BmiSrc.BitCount == BI_BITCOUNT_4 && r.BmiSrc.Compression != BI_RGB {
+		return 0
+	}
+	pixels := int64(r.BmiSrc.Width) * int64(r.BmiSrc.Height)
+	if pixels < 0 {
+		return -pixels
+	}
+	return pixels
+}
 
+func (r *bitmapRecord) Draw(ctx *context) {
 	// dest image rectangle
 	tx, ty := ctx.GetMatrixTransform().GetTranslation()
 	if !validTranslation(tx) || !validTranslation(ty) {
@@ -294,14 +305,31 @@ func (r *bitmapRecord) Draw(ctx *context) {
 	rect := image.Rect(
 		destCoord(r.Bounds.Left, tx), destCoord(r.Bounds.Top, ty),
 		destCoord(r.Bounds.Right, tx), destCoord(r.Bounds.Bottom, ty))
+	visible := rect.Intersect(ctx.img.Bounds())
+	if visible.Empty() {
+		return
+	}
+
+	ctx.UseWork(r.sourcePixels() * decodePixelCost)
+	if ctx.WorkDone() {
+		return
+	}
+	img := r.readImage()
+	if img == nil {
+		return
+	}
 
 	// Record bounds often differs for 1px with image size.
 	// Call scaling only if image size is bigger than record bounds because
 	// this procedure is very expensive.
 	if img.Bounds().Dx() > rect.Dx()+1 && img.Bounds().Dy() > rect.Dy()+1 {
-		dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
-		xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Over, nil)
-		img = dst
+		ctx.UseWork(r.sourcePixels() * scalePixelCost)
+		if ctx.WorkDone() {
+			return
+		}
+		scaled := downscale.Image(img, rect.Dx(), rect.Dy(), visible.Sub(rect.Min))
+		draw.Draw(ctx.img, visible, scaled, scaled.Rect.Min, draw.Over)
+		return
 	}
 
 	draw.Draw(ctx.img, rect, img, image.Point{}, draw.Over)

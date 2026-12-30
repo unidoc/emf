@@ -1,6 +1,7 @@
 package emf
 
 import (
+	"math"
 	"runtime"
 	"testing"
 	"time"
@@ -45,8 +46,9 @@ func readAndDraw(t *testing.T, data []byte) (pix []byte, allocated uint64, err e
 	}
 }
 
+const huge = 64 << 20
+
 func TestMalformedRejected(t *testing.T) {
-	const huge = 64 << 20
 	valid := emfFile()
 
 	files := map[string][]byte{
@@ -61,15 +63,10 @@ func TestMalformedRejected(t *testing.T) {
 		"record size max":    emfFile(sizedRec(EMR_COMMENT, 0xFFFFFFFF, 0)),
 		"record too short":   emfFile(rec(EMR_RECTANGLE, 1, 2)),
 		"truncated file":     valid[:len(valid)-4],
-		"text offString 0":   emfFile(text(4, 0, 76, make([]byte, 24))),
-		"text offDx small":   emfFile(text(4, 76, 4, make([]byte, 24))),
-		"text offDx outside": emfFile(text(4, 76, 0xFFFFFFFF, make([]byte, 24))),
-		"text length":        emfFile(text(huge, 76, 84, make([]byte, 24))),
-		"text length max":    emfFile(text(0xFFFFFFFF, 76, 84, make([]byte, 24))),
 		"polygons":           emfFile(rec(EMR_POLYPOLYGON16, RectL{}, huge, 1, 1, PointS{})),
 		"polypolygon points": emfFile(rec(EMR_POLYPOLYGON16, RectL{}, 1, huge, 1, PointS{})),
 		"pen style entries":  emfFile(extCreatePen(PS_USERSTYLE, 0, huge)),
-		"bitmap header":      emfFile(rec(EMR_BITBLT, make([]byte, 76), 4, 40, 140, 0)),
+		"bitmap header":      emfFile(rec(EMR_BITBLT, make([]byte, 76), 4, 40, 140, 4)),
 		"image 65536x65536":  emfFileBounds(RectL{0, 0, 65535, 65535}),
 		"image 65537x1":      emfFileBounds(RectL{0, 0, 65536, 0}),
 		"image 1x8388608":    emfFileBounds(RectL{0, 0, 0, 1<<23 - 1}),
@@ -118,10 +115,21 @@ func TestMalformedSkipped(t *testing.T) {
 		"bitmap 8000x8000":      stretchDIBits(bounds, dibHeader(8000, 8000, 32), 4, make([]byte, 4)),
 		"bitmap top-down":       stretchDIBits(bounds, dibHeader(8000, -8000, 8), 4, make([]byte, 4)),
 		"bitmap size max":       stretchDIBits(bounds, dibHeader(1<<31-1, -1<<31, 32), 4, make([]byte, 4)),
-		"text offsets 0":        text(0, 0, 0, nil),
-		"pen without bits":      rec(EMR_EXTCREATEPEN, 1, 52, 40, 0, 0, 0, 3, 0, 0, 0, 0),
-		"pen data offset":       rec(EMR_EXTCREATEPEN, 1, 52, 40, 0xFFFFFFFF, 4, 0, 3, 0, 0, 0, 0),
-		"pen data length":       extCreatePen(0, 0xFFFFFFFF, 0, make([]byte, 60)),
+		"text offString 0":      text(4, 0, 76, make([]byte, 24)),
+		"text offDx small":      text(4, 76, 4, make([]byte, 24)),
+		"text offDx outside":    text(4, 76, 0xFFFFFFFF, make([]byte, 24)),
+		"text length":           text(huge, 76, 84, make([]byte, 24)),
+		"text length max":       text(0xFFFFFFFF, 76, 84, make([]byte, 24)),
+		"text without rectangle": rec(EMR_EXTTEXTOUTW, RectL{}, 1, float32(1), float32(1),
+			PointL{10, 10}, 4, 60, ETO_NO_RECT, 68, []uint16{'a', 'b', 'c', 'd'}, 5, 5, 5, 5),
+		"text without rectangle, empty": rec(EMR_EXTTEXTOUTW, RectL{}, 1, float32(1), float32(1),
+			PointL{10, 10}, 0, 60, ETO_NO_RECT, 60),
+		"bitblt without source": rec(EMR_BITBLT, bounds, PointL{}, SizeL{50, 50}, 0x00F00021,
+			PointL{}, XForm{M11: 1, M22: 1}, 0, 0, 100, 0, 100, 0),
+		"text offsets 0":   text(0, 0, 0, nil),
+		"pen without bits": rec(EMR_EXTCREATEPEN, 1, 52, 40, 0, 0, 0, 3, 0, 0, 0, 0),
+		"pen data offset":  rec(EMR_EXTCREATEPEN, 1, 52, 40, 0xFFFFFFFF, 4, 0, 3, 0, 0, 0, 0),
+		"pen data length":  extCreatePen(0, 0xFFFFFFFF, 0, make([]byte, 60)),
 	}
 
 	rectangle := rec(EMR_RECTANGLE, RectL{10, 20, 80, 70})
@@ -227,7 +235,17 @@ func TestDrawWork(t *testing.T) {
 		saves = append(saves, rec(EMR_SAVEDC)...)
 		saves = append(saves, rec(EMR_RESTOREDC, -1)...)
 	}
+	var arcs, bitmaps []byte
+	bitmap := stretchDIBits(RectL{0, 0, 50, 50}, dibHeader(8192, 1024, 1), 1<<20, make([]byte, 1<<20))
+	for i := 0; i < 1000; i++ {
+		arcs = append(arcs, arc()...)
+	}
+	for i := 0; i < 20; i++ {
+		bitmaps = append(bitmaps, bitmap...)
+	}
 	files := map[string][]byte{
+		"nan arcs":   emfFile(scale(math.NaN()), arcs),
+		"bitmaps":    emfFile(bitmaps),
 		"lines":      emfFileBounds(RectL{0, 0, 32767, 1023}, points16(EMR_POLYLINE16, lines...), rec(EMR_FILLPATH, RectL{})),
 		"rectangles": emfFileBounds(RectL{0, 0, 1999, 1999}, rectangles),
 		"curves":     emfFile(curves, strokePath()),
@@ -242,6 +260,43 @@ func TestDrawWork(t *testing.T) {
 			require.True(t, ctx.WorkDone())
 		})
 	}
+}
+
+// TestBitmapsNotDrawn checks that bitmaps that are not drawn do not use the work limit.
+func TestBitmapsNotDrawn(t *testing.T) {
+	unsupported := stretchDIBits(RectL{0, 0, 50, 50}, dibHeader(8192, 8192, 0), 4, make([]byte, 4))
+	outside := stretchDIBits(RectL{200, 200, 250, 250}, dibHeader(8192, 64, 1), 1<<16, make([]byte, 1<<16))
+	var recs []byte
+	for i := 0; i < 40; i++ {
+		recs = append(append(recs, unsupported...), outside...)
+	}
+	file, err := ReadFile(emfFile(recs))
+	require.NoError(t, err)
+	require.False(t, file.drawContext(1<<20).WorkDone())
+}
+
+// TestScaledBitmapMemory checks that scaling to a large rectangle uses memory for the visible part.
+func TestScaledBitmapMemory(t *testing.T) {
+	bitmap := stretchDIBits(RectL{0, 0, 2040, 2040}, dibHeader(2048, 2048, 1), 1<<19, make([]byte, 1<<19))
+	_, allocated, err := readAndDraw(t, emfFile(bitmap))
+	require.NoError(t, err)
+	require.Less(t, allocated, uint64(32<<20))
+}
+
+// TestManyCurves checks that a curve stays smooth after many other curves in the path.
+func TestManyCurves(t *testing.T) {
+	above := []PointS{{-32768, -32768}}
+	for i := 0; i < 4500; i++ {
+		above = append(above, PointS{32767, -32768}, PointS{-32768, -100}, PointS{int16(i%2*65535 - 32768), -100})
+	}
+	curve := points16(EMR_POLYBEZIER16, PointS{5, 50}, PointS{20, -40}, PointS{70, 150}, PointS{90, 50})
+	fill := rec(EMR_FILLPATH, RectL{})
+
+	expected, _, err := readAndDraw(t, emfFile(curve, fill))
+	require.NoError(t, err)
+	pix, _, err := readAndDraw(t, emfFile(points16(EMR_POLYBEZIER16, above...), curve, fill))
+	require.NoError(t, err)
+	require.True(t, string(expected) == string(pix), "the curve is not smooth")
 }
 
 func TestDrawWithoutHeader(t *testing.T) {

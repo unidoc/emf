@@ -16,8 +16,9 @@ const (
 	// only if its radius is several million pixels.
 	maxArcSegments = 1 << 14
 
-	// maxCurveLines limits the number of lines in the curves of a path.
-	maxCurveLines = 1 << 20
+	// maxCurveLines limits the number of lines in the curves of a path. The
+	// stroker keeps 16 bytes per line until the path ends.
+	maxCurveLines = 1 << 23
 )
 
 // Cubic
