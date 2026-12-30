@@ -317,6 +317,18 @@ func TestEmptySavedStates(t *testing.T) {
 	require.Equal(t, 1<<20, len(ctx.savedSizes)+ctx.skippedSaves)
 }
 
+// TestLargePage checks that a page of a high-resolution printer is accepted.
+func TestLargePage(t *testing.T) {
+	// A3 at 600 dpi
+	_, err := ReadFile(emfFileBounds(RectL{0, 0, 7015, 9920}))
+	require.NoError(t, err)
+	// the limit
+	_, err = ReadFile(emfFileBounds(RectL{0, 0, 8191, 16383}))
+	require.NoError(t, err)
+	_, err = ReadFile(emfFileBounds(RectL{0, 0, 8191, 16384}))
+	require.Error(t, err)
+}
+
 func TestDrawWithoutHeader(t *testing.T) {
 	require.True(t, new(EmfFile).Draw().Bounds().Empty())
 }

@@ -13,7 +13,7 @@ const (
 	recordHeaderSize = 8
 
 	// maxImagePixels limits the output image and each embedded bitmap.
-	maxImagePixels = 1 << 26
+	maxImagePixels = 1 << 27
 	// maxImageSide limits each side of the output image and of embedded bitmaps.
 	maxImageSide = 1 << 16
 

@@ -20,7 +20,7 @@ type EmfFile struct {
 var errNoHeader = errors.New("first record is not a header")
 
 // ReadFile parses an EMF file. It returns an error if the file is malformed
-// or if its image is larger than 65536 pixels on a side or 64 Mi pixels in total.
+// or if its image is larger than 65536 pixels on a side or 128 Mi pixels in total.
 func ReadFile(data []byte) (*EmfFile, error) {
 	reader := bytes.NewReader(data)
 	file := &EmfFile{}
