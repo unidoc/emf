@@ -34,6 +34,7 @@ func Flatten(path *draw2d.Path, flattener Flattener, scale float64) {
 	// Current Point
 	var x, y float64 = 0, 0
 	i := 0
+	curveLines := maxCurveLines
 	for _, cmp := range path.Components {
 		switch cmp {
 		case draw2d.MoveToCmp:
@@ -55,7 +56,7 @@ func Flatten(path *draw2d.Path, flattener Flattener, scale float64) {
 			flattener.LineTo(x, y)
 			i += 4
 		case draw2d.CubicCurveToCmp:
-			TraceCubic(flattener, path.Points[i-2:], 0.5)
+			TraceCubic(flattener, path.Points[i-2:], 0.5, &curveLines)
 			x, y = path.Points[i+4], path.Points[i+5]
 			flattener.LineTo(x, y)
 			i += 6

@@ -86,7 +86,7 @@ func (p *Path) LineTo(x, y float64) {
 
 // QuadCurveTo adds a quadratic bezier curve to the current path
 func (p *Path) QuadCurveTo(cx, cy, x, y float64) {
-	if len(p.Components) == 0 { //special case when no move has been done
+	if len(p.Points) == 0 { //special case when no move has been done
 		p.MoveTo(x, y)
 	} else {
 		p.appendToPath(QuadCurveToCmp, cx, cy, x, y)
@@ -97,7 +97,7 @@ func (p *Path) QuadCurveTo(cx, cy, x, y float64) {
 
 // CubicCurveTo adds a cubic bezier curve to the current path
 func (p *Path) CubicCurveTo(cx1, cy1, cx2, cy2, x, y float64) {
-	if len(p.Components) == 0 { //special case when no move has been done
+	if len(p.Points) == 0 { //special case when no move has been done
 		p.MoveTo(x, y)
 	} else {
 		p.appendToPath(CubicCurveToCmp, cx1, cy1, cx2, cy2, x, y)

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"io"
 	"os"
 
-	xdraw "golang.org/x/image/draw"
+	"github.com/unidoc/emf/internal/downscale"
 )
+
+// bitmapInfoHeaderSize is the size of BitmapInfoHeader in a file.
+const bitmapInfoHeaderSize = 40
 
 type bitmapRecord struct {
 	Record
@@ -102,12 +104,7 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 		}
 	}
 
-	// no bitmap data
-	if r.offBmiSrc == 0 {
-		return r, nil
-	}
-
-	// defined record size to skip UndefinedSpace
+	// size of the fields before the bitmap
 	var rsize uint32
 	if r.Type == EMR_STRETCHBLT {
 		rsize = 108
@@ -115,36 +112,81 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 		rsize = 100
 	}
 
-	// BitmapBuffer
-	// skipping UndefinedSpace1
-	reader.Seek(int64(r.offBmiSrc-rsize), io.SeekCurrent)
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return nil, err
-	}
-
-	// skipping UndefinedSpace2
-	reader.Seek(int64(r.offBitsSrc-rsize-r.BmiSrc.HeaderSize), io.SeekCurrent)
-	r.BitsSrc = make([]byte, r.cbBitsSrc)
-	if _, err := reader.Read(r.BitsSrc); err != nil {
-		return nil, err
-	}
+	r.readBitmap(reader, rsize)
 
 	return r, nil
 }
 
-func (r *bitmapRecord) readImage() image.Image {
+// readBitmap reads the bitmap that follows the first rsize bytes of the record.
+// BmiSrc and BitsSrc stay empty if there is no valid bitmap, so Draw skips it.
+func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) {
+	if r.cbBmiSrc < bitmapInfoHeaderSize || r.cbBitsSrc == 0 ||
+		r.offBmiSrc < rsize || r.offBitsSrc < rsize {
+		return
+	}
 
-	// bytes per pixel
-	bpp, ok := map[uint16]int{
-		BI_BITCOUNT_1: 0,
-		BI_BITCOUNT_3: 1,
-		BI_BITCOUNT_5: 3,
-		BI_BITCOUNT_4: 2,
-		BI_BITCOUNT_6: 4,
-	}[r.BmiSrc.BitCount]
+	// BitmapBuffer
+	var header BitmapInfoHeader
+	if err := seekRecord(reader, int64(r.offBmiSrc)); err != nil {
+		return
+	}
+	if err := binary.Read(reader, binary.LittleEndian, &header); err != nil {
+		return
+	}
+	if header.HeaderSize < bitmapInfoHeaderSize {
+		return
+	}
+
+	if err := seekRecord(reader, int64(r.offBitsSrc)); err != nil {
+		return
+	}
+	bits, err := readBits(reader, r.cbBitsSrc)
+	if err != nil {
+		return
+	}
+	r.BmiSrc, r.BitsSrc = header, bits
+}
+
+// validSize reports whether the bitmap has valid dimensions and enough data for them.
+func (r *bitmapRecord) validSize() bool {
+	width, height := int64(r.BmiSrc.Width), int64(r.BmiSrc.Height)
+	if width <= 0 || height == 0 || checkImageSize(width, height) != nil {
+		return false
+	}
+	// height is negative for top-down bitmaps
+	if height < 0 {
+		height = -height
+	}
+
+	bits := width * int64(r.BmiSrc.BitCount)
+	line := (bits + 31) / 32 * 4
+	last := line
+	if r.BmiSrc.BitCount == BI_BITCOUNT_1 {
+		// the padding of the last line is not used
+		last = (bits + 7) / 8
+	}
+	return line*(height-1)+last <= int64(len(r.BitsSrc))
+}
+
+// bytesPerPixel holds the supported bit counts.
+var bytesPerPixel = map[uint16]int{
+	BI_BITCOUNT_1: 0,
+	BI_BITCOUNT_3: 1,
+	BI_BITCOUNT_5: 3,
+	BI_BITCOUNT_4: 2,
+	BI_BITCOUNT_6: 4,
+}
+
+func (r *bitmapRecord) readImage() image.Image {
+	bpp, ok := bytesPerPixel[r.BmiSrc.BitCount]
 
 	if !ok {
 		fmt.Fprintln(os.Stderr, "emf: unsupported bitmap type", r.BmiSrc.BitCount)
+		return nil
+	}
+
+	if !r.validSize() {
+		fmt.Fprintln(os.Stderr, "emf: invalid bitmap size", r.BmiSrc.Width, r.BmiSrc.Height)
 		return nil
 	}
 
@@ -157,17 +199,12 @@ func (r *bitmapRecord) readImage() image.Image {
 	case BI_BITCOUNT_1:
 		img := image.NewRGBA(image.Rect(0, 0, width, height))
 		// we don't read it
-		colors := map[int][]byte{0: {0, 0, 0, 0}, 1: {255, 255, 255, 0}}
-
-		mask := []byte{0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01}
+		colors := [2][4]byte{{0, 0, 0, 0}, {255, 255, 255, 0}}
 
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				p := img.PixOffset(x, height-y-1)
-				c := colors[0]
-				if (r.BitsSrc[y*bpl+x/8] & mask[x%8]) > 0 {
-					c = colors[1]
-				}
+				c := &colors[r.BitsSrc[y*bpl+x/8]>>(7-uint(x)%8)&1]
 				img.Pix[p+0] = c[2]
 				img.Pix[p+1] = c[1]
 				img.Pix[p+2] = c[0]
@@ -236,25 +273,55 @@ func (r *bitmapRecord) readImage() image.Image {
 	return nil
 }
 
+// sourcePixels returns the number of pixels to decode, 0 if the bitmap is not drawn.
+func (r *bitmapRecord) sourcePixels() int64 {
+	if _, ok := bytesPerPixel[r.BmiSrc.BitCount]; !ok || !r.validSize() {
+		return 0
+	}
+	if r.BmiSrc.BitCount == BI_BITCOUNT_4 && r.BmiSrc.Compression != BI_RGB {
+		return 0
+	}
+	pixels := int64(r.BmiSrc.Width) * int64(r.BmiSrc.Height)
+	if pixels < 0 {
+		return -pixels
+	}
+	return pixels
+}
+
 func (r *bitmapRecord) Draw(ctx *context) {
+	// dest image rectangle
+	tx, ty := ctx.GetMatrixTransform().GetTranslation()
+	if !validTranslation(tx) || !validTranslation(ty) {
+		return
+	}
+	rect := image.Rect(
+		destCoord(r.Bounds.Left, tx), destCoord(r.Bounds.Top, ty),
+		destCoord(r.Bounds.Right, tx), destCoord(r.Bounds.Bottom, ty))
+	visible := rect.Intersect(ctx.img.Bounds())
+	if visible.Empty() {
+		return
+	}
+
+	ctx.UseWork(r.sourcePixels() * decodePixelCost)
+	if ctx.WorkDone() {
+		return
+	}
 	img := r.readImage()
 	if img == nil {
 		return
 	}
 
-	// dest image rectangle
-	tx, ty := ctx.GetMatrixTransform().GetTranslation()
-	rect := image.Rect(
-		int(r.Bounds.Left)+int(tx), int(r.Bounds.Top)+int(ty),
-		int(r.Bounds.Right)+int(tx), int(r.Bounds.Bottom)+int(ty))
-
 	// Record bounds often differs for 1px with image size.
 	// Call scaling only if image size is bigger than record bounds because
 	// this procedure is very expensive.
 	if img.Bounds().Dx() > rect.Dx()+1 && img.Bounds().Dy() > rect.Dy()+1 {
-		dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
-		xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Over, nil)
-		img = dst
+		ctx.UseWork(r.sourcePixels() * scalePixelCost)
+		if ctx.WorkDone() {
+			return
+		}
+		scaled := downscale.Image(img, rect.Dx(), rect.Dy(), visible.Sub(rect.Min))
+		draw.Draw(ctx.img, visible, scaled, scaled.Rect.Min, draw.Over)
+		return
 	}
 
 	draw.Draw(ctx.img, rect, img, image.Point{}, draw.Over)
@@ -349,19 +416,7 @@ func readStretchdibitsRecord(reader *bytes.Reader, size uint32) (Recorder, error
 		return nil, err
 	}
 
-	// BitmapBuffer
-	// skipping UndefinedSpace1
-	reader.Seek(int64(r.offBmiSrc-80), io.SeekCurrent)
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return nil, err
-	}
-
-	// skipping UndefinedSpace2
-	reader.Seek(int64(r.offBitsSrc-80-r.BmiSrc.HeaderSize), io.SeekCurrent)
-	r.BitsSrc = make([]byte, r.cbBitsSrc)
-	if _, err := reader.Read(r.BitsSrc); err != nil {
-		return nil, err
-	}
+	r.readBitmap(reader, 80)
 
 	return r, nil
 }

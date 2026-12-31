@@ -7,7 +7,7 @@ license (see [LICENSE](LICENSE)).
 Copied unchanged except for import paths:
 
 - `matrix.go`, `path.go`
-- `draw2dbase/`: `curve.go`, `dasher.go`, `demux_flattener.go`, `flattener.go`, `stroker.go`
+- `draw2dbase/`: `curve.go`, `dasher.go`, `flattener.go`, `stroker.go`
 - `draw2dimg/ftpath.go`
 
 Trimmed:

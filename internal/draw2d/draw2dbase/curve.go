@@ -11,6 +11,14 @@ import (
 const (
 	// CurveRecursionLimit represents the maximum recursion that is really necessary to subsivide a curve into straight lines
 	CurveRecursionLimit = 32
+
+	// maxArcSegments limits the number of lines in an arc. An arc needs that many
+	// only if its radius is several million pixels.
+	maxArcSegments = 1 << 14
+
+	// maxCurveLines limits the number of lines in the curves of a path. The
+	// stroker keeps 16 bytes per line until the path ends.
+	maxCurveLines = 1 << 23
 )
 
 // Cubic
@@ -50,7 +58,8 @@ func SubdivideCubic(c, c1, c2 []float64) {
 
 // TraceCubic generate lines subdividing the cubic curve using a Liner
 // flattening_threshold helps determines the flattening expectation of the curve
-func TraceCubic(t Liner, cubic []float64, flatteningThreshold float64) error {
+// maxLines is decreased by the number of lines, the curve is not subdivided after it reaches 0
+func TraceCubic(t Liner, cubic []float64, flatteningThreshold float64, maxLines *int) error {
 	if len(cubic) < 8 {
 		return errors.New("cubic length must be >= 8")
 	}
@@ -73,8 +82,9 @@ func TraceCubic(t Liner, cubic []float64, flatteningThreshold float64) error {
 		d3 = math.Abs((c[4]-c[6])*dy - (c[5]-c[7])*dx)
 
 		// if it's flat then trace a line
-		if (d2+d3)*(d2+d3) <= flatteningThreshold*(dx*dx+dy*dy) || i == len(curves)-8 {
+		if (d2+d3)*(d2+d3) <= flatteningThreshold*(dx*dx+dy*dy) || i == len(curves)-8 || *maxLines <= 0 {
 			t.LineTo(c[6], c[7])
+			*maxLines--
 			i -= 8
 		} else {
 			// second half of bezier go lower onto the stack
@@ -151,22 +161,24 @@ func TraceArc(t Liner, x, y, rx, ry, start, angle, scale float64) (lastX, lastY 
 	}
 	ra := (math.Abs(rx) + math.Abs(ry)) / 2
 	da := math.Acos(ra/(ra+0.125/scale)) * 2
+	// also replaces a zero, NaN or infinite step
+	if minStep := math.Abs(angle) / maxArcSegments; !(da >= minStep) || math.IsInf(da, 0) {
+		da = minStep
+	}
 	//normalize
 	if !clockWise {
 		da = -da
 	}
 	angle = start + da
 	var curX, curY float64
-	for {
-		if (angle < end-da/4) != clockWise {
-			curX = x + math.Cos(end)*rx
-			curY = y + math.Sin(end)*ry
-			return curX, curY
-		}
+	for i := 0; i < maxArcSegments && (angle < end-da/4) == clockWise; i++ {
 		curX = x + math.Cos(angle)*rx
 		curY = y + math.Sin(angle)*ry
 
 		angle += da
 		t.LineTo(curX, curY)
 	}
+	curX = x + math.Cos(end)*rx
+	curY = y + math.Sin(end)*ry
+	return curX, curY
 }

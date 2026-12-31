@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/png"
 	"io/ioutil"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,20 +30,25 @@ func TestEMFDraw(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		fBytes, err := ioutil.ReadFile(tc.filename)
-		require.NoError(t, err)
+		t.Run(tc.filename, func(t *testing.T) {
+			fBytes, err := ioutil.ReadFile(tc.filename)
+			if os.IsNotExist(err) {
+				t.Skip("sample file is not in the repository")
+			}
+			require.NoError(t, err)
 
-		emfFile, err := ReadFile(fBytes)
-		require.NotNil(t, emfFile)
-		require.NoError(t, err)
+			emfFile, err := ReadFile(fBytes)
+			require.NoError(t, err)
+			require.NotNil(t, emfFile)
 
-		img := emfFile.Draw()
+			img := emfFile.Draw()
 
-		fw := new(bytes.Buffer)
+			fw := new(bytes.Buffer)
 
-		err = png.Encode(fw, img)
-		require.NoError(t, err)
+			err = png.Encode(fw, img)
+			require.NoError(t, err)
 
-		require.Equal(t, tc.size, len(fw.Bytes()))
+			require.Equal(t, tc.size, len(fw.Bytes()))
+		})
 	}
 }
