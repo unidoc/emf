@@ -84,6 +84,12 @@ func stretchDIBits(bounds RectL, dib BitmapInfoHeader, cbBits int, bits []byte) 
 		80, 40, 120, cbBits, 0, 0x00CC0020, SizeL{bounds.Width(), bounds.Height()}, dib, bits)
 }
 
+// bitmapAt builds an EMR_STRETCHDIBITS record with the given header and data offsets.
+func bitmapAt(offBmi, cbBmi, offBits int, data []byte) []byte {
+	return rec(EMR_STRETCHDIBITS, RectL{0, 0, 50, 50}, PointL{}, PointL{}, SizeL{1, 1},
+		offBmi, cbBmi, offBits, 4, 0, 0x00CC0020, SizeL{50, 50}, data)
+}
+
 func bitBlt(bounds RectL, dib BitmapInfoHeader, cbBits int, bits []byte) []byte {
 	return rec(EMR_BITBLT, bounds, PointL{}, SizeL{bounds.Width(), bounds.Height()}, 0x00CC0020,
 		PointL{}, XForm{M11: 1, M22: 1}, 0, 0, 100, 40, 140, cbBits, dib, bits)

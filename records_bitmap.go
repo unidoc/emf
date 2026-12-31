@@ -11,6 +11,9 @@ import (
 	"github.com/unidoc/emf/internal/downscale"
 )
 
+// bitmapInfoHeaderSize is the size of BitmapInfoHeader in a file.
+const bitmapInfoHeaderSize = 40
+
 type bitmapRecord struct {
 	Record
 	Bounds                       RectL
@@ -109,43 +112,39 @@ func (r *bitmapRecord) read(reader *bytes.Reader) (Recorder, error) {
 		rsize = 100
 	}
 
-	if err := r.readBitmap(reader, rsize); err != nil {
-		return nil, err
-	}
+	r.readBitmap(reader, rsize)
 
 	return r, nil
 }
 
 // readBitmap reads the bitmap that follows the first rsize bytes of the record.
-func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) error {
-	// no bitmap data
-	if r.offBmiSrc == 0 || r.cbBmiSrc == 0 || r.cbBitsSrc == 0 {
-		return nil
+// BmiSrc and BitsSrc stay empty if there is no valid bitmap, so Draw skips it.
+func (r *bitmapRecord) readBitmap(reader *bytes.Reader, rsize uint32) {
+	if r.cbBmiSrc < bitmapInfoHeaderSize || r.cbBitsSrc == 0 ||
+		r.offBmiSrc < rsize || r.offBitsSrc < rsize {
+		return
 	}
 
 	// BitmapBuffer
-	// skipping UndefinedSpace1
-	if r.offBmiSrc < rsize {
-		return fmt.Errorf("invalid bitmap header offset %d", r.offBmiSrc)
-	}
+	var header BitmapInfoHeader
 	if err := seekRecord(reader, int64(r.offBmiSrc)); err != nil {
-		return err
+		return
 	}
-	if err := binary.Read(reader, binary.LittleEndian, &r.BmiSrc); err != nil {
-		return err
+	if err := binary.Read(reader, binary.LittleEndian, &header); err != nil {
+		return
+	}
+	if header.HeaderSize < bitmapInfoHeaderSize {
+		return
 	}
 
-	// skipping UndefinedSpace2
-	if r.offBitsSrc < rsize {
-		return fmt.Errorf("invalid bitmap data offset %d", r.offBitsSrc)
-	}
 	if err := seekRecord(reader, int64(r.offBitsSrc)); err != nil {
-		return err
+		return
 	}
-
-	var err error
-	r.BitsSrc, err = readBits(reader, r.cbBitsSrc)
-	return err
+	bits, err := readBits(reader, r.cbBitsSrc)
+	if err != nil {
+		return
+	}
+	r.BmiSrc, r.BitsSrc = header, bits
 }
 
 // validSize reports whether the bitmap has valid dimensions and enough data for them.
@@ -417,9 +416,7 @@ func readStretchdibitsRecord(reader *bytes.Reader, size uint32) (Recorder, error
 		return nil, err
 	}
 
-	if err := r.readBitmap(reader, 80); err != nil {
-		return nil, err
-	}
+	r.readBitmap(reader, 80)
 
 	return r, nil
 }

@@ -67,7 +67,6 @@ func TestMalformedRejected(t *testing.T) {
 		"polygons":           emfFile(rec(EMR_POLYPOLYGON16, RectL{}, huge, 1, 1, PointS{})),
 		"polypolygon points": emfFile(rec(EMR_POLYPOLYGON16, RectL{}, 1, huge, 1, PointS{})),
 		"pen style entries":  emfFile(extCreatePen(PS_USERSTYLE, 0, huge)),
-		"bitmap header":      emfFile(rec(EMR_BITBLT, make([]byte, 76), 4, 40, 140, 4)),
 		"image 65536x65536":  emfFileBounds(RectL{0, 0, 65535, 65535}),
 		"image 65537x1":      emfFileBounds(RectL{0, 0, 65536, 0}),
 		"image 1x8388608":    emfFileBounds(RectL{0, 0, 0, 1<<23 - 1}),
@@ -127,10 +126,16 @@ func TestMalformedSkipped(t *testing.T) {
 			PointL{10, 10}, 0, 60, ETO_NO_RECT, 60),
 		"bitblt without source": rec(EMR_BITBLT, bounds, PointL{}, SizeL{50, 50}, 0x00F00021,
 			PointL{}, XForm{M11: 1, M22: 1}, 0, 0, 100, 0, 100, 0),
-		"text offsets 0":   text(0, 0, 0, nil),
-		"pen without bits": rec(EMR_EXTCREATEPEN, 1, 52, 40, 0, 0, 0, 3, 0, 0, 0, 0),
-		"pen data offset":  rec(EMR_EXTCREATEPEN, 1, 52, 40, 0xFFFFFFFF, 4, 0, 3, 0, 0, 0, 0),
-		"pen data length":  extCreatePen(0, 0xFFFFFFFF, 0, make([]byte, 60)),
+		"bitmap header outside": rec(EMR_BITBLT, make([]byte, 76), 1000, 40, 140, 4),
+		"bitmap header offset":  rec(EMR_BITBLT, make([]byte, 76), 4, 40, 140, 4),
+		"bitmap header cut":     rec(EMR_BITBLT, make([]byte, 76), 100, 40, 100, 4, 40, 1),
+		"bitmap data outside":   bitmapAt(80, 40, 1000, make([]byte, 60)),
+		"bitmap data offset":    bitmapAt(80, 40, 4, make([]byte, 60)),
+		"bitmap core header":    bitmapAt(80, 12, 92, le(12, uint16(1), uint16(1), uint16(1), uint16(24), 0)),
+		"text offsets 0":        text(0, 0, 0, nil),
+		"pen without bits":      rec(EMR_EXTCREATEPEN, 1, 52, 40, 0, 0, 0, 3, 0, 0, 0, 0),
+		"pen data offset":       rec(EMR_EXTCREATEPEN, 1, 52, 40, 0xFFFFFFFF, 4, 0, 3, 0, 0, 0, 0),
+		"pen data length":       extCreatePen(0, 0xFFFFFFFF, 0, make([]byte, 60)),
 	}
 
 	rectangle := rec(EMR_RECTANGLE, RectL{10, 20, 80, 70})
